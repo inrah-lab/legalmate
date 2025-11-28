@@ -1,4 +1,5 @@
 const Data = require("../models/data");
+const chunkDoc = require("../utils/chunkDoc");
 const isDocExist = require("../utils/isDocExist");
 const { textToVector } = require("../utils/vectorUtils");
 
@@ -38,6 +39,7 @@ module.exports = async (req, res) => {
     });
 
     await newData.save();
+    await chunkDoc(newData);
     res
       .status(201)
       .json({ message: "Data entry created successfully.", data: newData });

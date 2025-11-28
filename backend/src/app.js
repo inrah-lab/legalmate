@@ -6,6 +6,8 @@ const dataEntryRoutes = require("./routes/dataEntry");
 const userQueryRoutes = require("./routes/userQuery");
 const { initEmbedder } = require("./utils/vectorUtils");
 const cors = require("cors");
+const { loadModel } = require("./utils/localAI");
+const options = require("./models/options");
 
 const app = express();
 // app.use(express.json());
@@ -30,6 +32,15 @@ mongoose
 const init = async () => {
   await initEmbedder();
   console.log("Embedder initialized");
+  /// INFO: conditionally load local AI model based on user settings, this need to re run the server
+  // const isUseLocalAI = await options.findOne({}).select("useLocalAI")
+  //   .useLocalAI;
+  // if (isUseLocalAI) {
+  // await loadModel();
+  // console.log("Local AI model initialized");
+  // }
+  await loadModel();
+  console.log("Local AI model initialized");
 };
 init().catch((err) => console.error("Initialization error:", err));
 // app.use("/api/login", loginRoutes);
