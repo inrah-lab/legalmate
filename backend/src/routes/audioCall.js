@@ -3,6 +3,8 @@ const multer = require("multer");
 const fs = require("fs");
 const axios = require("axios");
 const gtts = require("google-tts-api");
+const { speechToText } = require("../utils/vosk");
+const { askAIUtil } = require("../utils/askAIUtil");
 
 const router = express.Router();
 
@@ -31,26 +33,38 @@ router.post("/process", upload.single("audio"), async (req, res) => {
     /* ================================
        1️⃣ STT (DUMMY)
     ================================ */
-    const userText = await fakeSpeechToText();
+    // const userText = await fakeSpeechToText();
+    const userText = await speechToText(req.file.path);
+
     console.log("📝 Transcribed:", userText);
 
     /* ================================
        2️⃣ AI RESPONSE
     ================================ */
+
     const aiText = await askAI(userText);
+    // const aiText = userText
+    //   ? await askAI(userText)
+    //   : "Some Issue with the server";
     console.log("🤖 AI:", aiText);
 
     /* ================================
        3️⃣ TEXT → SPEECH
     ================================ */
-    const mp3Buffer = await textToSpeech(aiText);
+
+    const mp3Buffer = aiText.response
+      ? await textToSpeech(aiText.response)
+      : await textToSpeech("Some Issue with the server");
+    // : "Some Issue with the server";
 
     /* ================================
        4️⃣ SEND JSON (TEXT + AUDIO)
     ================================ */
     res.json({
       success: true,
-      text: aiText,
+      text: aiText.response ? aiText.response : "Some Issue with the server",
+      query: aiText.query ? aiText.query : "",
+      error: !aiText.response ? aiText : "",
       audio: mp3Buffer.toString("base64"),
     });
   } catch (err) {
@@ -94,24 +108,66 @@ const resArr = [
 ];
 
 async function askAI(text) {
-  const index = Math.floor(Math.random() * resArr.length);
+  // const index = Math.floor(Math.random() * resArr.length);
 
-  return resArr[index];
+  // return resArr[index];
+
+  return askAIUtil(text);
+}
+function splitText(text, maxLen = 180) {
+  const chunks = [];
+  let current = "";
+  if (text && text.length != 0) {
+    for (const word of text.split(" ")) {
+      if ((current + word).length > maxLen) {
+        chunks.push(current.trim());
+        current = word + " ";
+      } else {
+        current += word + " ";
+      }
+    }
+
+    if (current.trim()) chunks.push(current.trim());
+    return chunks;
+  } else {
+    return "Sorry, something went wrong. Please try again.”";
+  }
 }
 
 async function textToSpeech(text) {
-  const url = gtts.getAudioUrl(text, {
-    lang: "en",
-    slow: false,
-    host: "https://translate.google.com",
-  });
+  const chunks = splitText(text);
+  const audioBuffers = [];
 
-  const response = await axios.get(url, {
-    responseType: "arraybuffer",
-  });
+  for (const chunk of chunks) {
+    const url = gtts.getAudioUrl(chunk, {
+      lang: "en",
+      slow: false,
+      host: "https://translate.google.com",
+    });
 
-  return Buffer.from(response.data);
+    const response = await axios.get(url, {
+      responseType: "arraybuffer",
+    });
+
+    audioBuffers.push(Buffer.from(response.data));
+  }
+
+  // 🔥 Merge all mp3 buffers into one
+  return Buffer.concat(audioBuffers);
 }
+// async function textToSpeech(text) {
+//   const url = gtts.getAudioUrl(text, {
+//     lang: "en",
+//     slow: false,
+//     host: "https://translate.google.com",
+//   });
+
+//   const response = await axios.get(url, {
+//     responseType: "arraybuffer",
+//   });
+
+//   return Buffer.from(response.data);
+// }
 
 module.exports = router;
 

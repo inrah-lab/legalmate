@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -30,6 +31,13 @@ class _CallScreenState extends State<CallScreen> {
   bool _isRecording = false;
   String? _recordedPath;
 
+  StreamSubscription<Amplitude>? _amplitudeSub;
+  DateTime _lastSpokenTime = DateTime.now();
+
+  static const double silenceThreshold = -45.0; // dB
+  static const Duration silenceDuration = Duration(milliseconds: 1200);
+  static const Duration serverTimeout = Duration(seconds: 30);
+
   @override
   void initState() {
     super.initState();
@@ -39,6 +47,25 @@ class _CallScreenState extends State<CallScreen> {
   /* ===============================
      STATUS HANDLER
   =============================== */
+  Future<void> _endCallGracefully() async {
+    // Stop everything
+    await _statusPlayer.stop();
+    await _responsePlayer.stop();
+    await _stopRecording();
+
+    // Play thank-you audio
+    await _statusPlayer.setReleaseMode(ReleaseMode.stop);
+    await _statusPlayer.play(AssetSource('audio/thankyou.mp3'), volume: 1.0);
+
+    // Wait until audio finishes
+    await _statusPlayer.onPlayerComplete.first;
+
+    // Close call screen
+    if (mounted) {
+      Navigator.pop(context);
+    }
+  }
+
   Future<void> _updateState() async {
     await _statusPlayer.stop();
 
@@ -53,17 +80,26 @@ class _CallScreenState extends State<CallScreen> {
 
     if (currentStatus == "Processing") {
       await _stopRecording();
+
       await _statusPlayer.setReleaseMode(ReleaseMode.loop);
-      await _statusPlayer.play(AssetSource('audio/processing.mp3'));
+      await _statusPlayer.play(
+        AssetSource('audio/processing.mp3'),
+        volume: 1.0,
+      );
 
       if (_recordedPath != null) {
         await _sendAudioToServer(_recordedPath!);
       }
     }
+
+    /* ✅ NEW: THANK YOU STATE */
+    if (currentStatus == "Thank you") {
+      await _endCallGracefully();
+    }
   }
 
   /* ===============================
-     RECORDING
+     RECORDING + SILENCE DETECTION
   =============================== */
   Future<void> _startRecording() async {
     final permission = await _recorder.hasPermission();
@@ -83,12 +119,37 @@ class _CallScreenState extends State<CallScreen> {
 
     _isRecording = true;
     _recordedPath = path;
+    _lastSpokenTime = DateTime.now();
+
+    _amplitudeSub?.cancel();
+    _amplitudeSub = _recorder
+        .onAmplitudeChanged(const Duration(milliseconds: 200))
+        .listen((amp) {
+          final db = amp.current;
+
+          if (db > silenceThreshold) {
+            _lastSpokenTime = DateTime.now();
+          }
+
+          final silentFor = DateTime.now().difference(_lastSpokenTime);
+
+          if (silentFor > silenceDuration && _isRecording && mounted) {
+            setState(() {
+              currentStatus = "Processing";
+            });
+            _updateState();
+          }
+        });
   }
 
   Future<void> _stopRecording() async {
     if (_isRecording) {
       await _recorder.stop();
       _isRecording = false;
+
+      await _amplitudeSub?.cancel();
+      _amplitudeSub = null;
+
       await Future.delayed(const Duration(milliseconds: 300));
     }
   }
@@ -96,9 +157,28 @@ class _CallScreenState extends State<CallScreen> {
   /* ===============================
      SERVER CALL
   =============================== */
+  Future<void> _handleNetworkFailure() async {
+    if (!mounted) return;
+
+    // Stop processing sound
+    await _statusPlayer.stop();
+
+    // Play network issue message
+    await _statusPlayer.setReleaseMode(ReleaseMode.stop);
+    await _statusPlayer.play(
+      AssetSource('audio/network_issue.mp3'),
+      volume: 1.0,
+    );
+
+    await _statusPlayer.onPlayerComplete.first;
+
+    setState(() => currentStatus = "Thank you");
+    await _updateState();
+  }
+
   Future<void> _sendAudioToServer(String path) async {
     try {
-      final uri = Uri.parse('http://10.0.8.95:3000/api/call/process');
+      final uri = Uri.parse('http://192.168.29.67:3000/api/call/process');
 
       final request = http.MultipartRequest('POST', uri);
       request.files.add(
@@ -109,8 +189,13 @@ class _CallScreenState extends State<CallScreen> {
         ),
       );
 
-      final streamed = await request.send();
-      final response = await http.Response.fromStream(streamed);
+      final streamed = await request.send().timeout(
+        serverTimeout,
+      ); // ⏱️ TIMEOUT HERE
+
+      final response = await http.Response.fromStream(
+        streamed,
+      ).timeout(serverTimeout);
 
       if (response.statusCode != 200) {
         throw Exception("Server error ${response.statusCode}");
@@ -118,8 +203,14 @@ class _CallScreenState extends State<CallScreen> {
 
       final data = jsonDecode(response.body);
 
-      final String aiText = data['text'];
-      final String audioBase64 = data['audio'];
+      final String aiText = data['text'] ?? '';
+      final String aiQuery = data['query'] ?? '';
+      final String aiError = data['error'] ?? '';
+      final String audioBase64 = data['audio'] ?? '';
+
+      if (audioBase64.isEmpty) {
+        throw Exception("Empty audio response");
+      }
 
       final bytes = base64Decode(audioBase64);
       final dir = await getTemporaryDirectory();
@@ -133,24 +224,83 @@ class _CallScreenState extends State<CallScreen> {
       context.read<MessagesProvider>().addMessage(
         title: "Legalmate",
         subTitle: "Voice Response",
-        desc: aiText,
+        desc: aiError.isEmpty
+            ? "Question:\n$aiQuery\n\nAnswer:\n$aiText"
+            : "Question:\n$aiQuery\n\nAnswer:\n$aiText\n\nError:\n$aiError",
       );
 
-      setState(() => currentStatus = "Calling");
+      setState(() => currentStatus = "Thank you");
       await _updateState();
-    } catch (e) {
+    }
+    // ⏱️ TIMEOUT HANDLER
+    on TimeoutException catch (_) {
+      debugPrint("⏱️ Server timeout");
+      await _handleNetworkFailure();
+    }
+    // ❌ ANY OTHER ERROR
+    catch (e) {
       debugPrint("❌ SERVER ERROR: $e");
+      await _handleNetworkFailure();
     }
   }
 
+  // Future<void> _sendAudioToServer(String path) async {
+  //   try {
+  //     final uri = Uri.parse('http://192.168.29.67:3000/api/call/process');
+
+  //     final request = http.MultipartRequest('POST', uri);
+  //     request.files.add(
+  //       await http.MultipartFile.fromPath(
+  //         'audio',
+  //         path,
+  //         contentType: MediaType('audio', 'wav'),
+  //       ),
+  //     );
+
+  //     final streamed = await request.send();
+  //     final response = await http.Response.fromStream(streamed);
+
+  //     if (response.statusCode != 200) {
+  //       throw Exception("Server error ${response.statusCode}");
+  //     }
+
+  //     final data = jsonDecode(response.body);
+
+  //     final String aiText = data['text'];
+  //     final String aiQuery = data['query'];
+  //     final String aiError = data['error'];
+  //     final String audioBase64 = data['audio'];
+
+  //     final bytes = base64Decode(audioBase64);
+  //     final dir = await getTemporaryDirectory();
+  //     final mp3Path = '${dir.path}/ai_response.mp3';
+
+  //     final file = File(mp3Path);
+  //     await file.writeAsBytes(bytes, flush: true);
+
+  //     await _playResponse(mp3Path);
+
+  //     context.read<MessagesProvider>().addMessage(
+  //       title: "Legalmate",
+  //       subTitle: "Voice Response",
+  //       desc: aiError != ""
+  //           ? "Question:\n$aiQuery\n\nAnswer:\n$aiText"
+  //           : "Question:\n$aiQuery\n\nAnswer:\n$aiText\nError:\n$aiError",
+  //     );
+
+  //     setState(() => currentStatus = "Thank you");
+  //     await _updateState();
+  //   } catch (e) {
+  //     debugPrint("❌ SERVER ERROR: $e");
+  //   }
+  // }
+
   /* ===============================
-     PLAY RESPONSE (FIXED)
+     PLAY RESPONSE
   =============================== */
   Future<void> _playResponse(String path) async {
     await _statusPlayer.stop();
     await _responsePlayer.stop();
-
-    await _responsePlayer.setReleaseMode(ReleaseMode.stop);
 
     await _responsePlayer.play(DeviceFileSource(path), volume: 1.0);
 
@@ -161,18 +311,17 @@ class _CallScreenState extends State<CallScreen> {
      KEYPAD
   =============================== */
   void addDigit(String digit) {
-    setState(() {
-      if (digit == "2") {
+    if (digit == "2" && currentStatus == "Calling") {
+      setState(() {
         currentStatus = "Listening";
-      } else if (digit == "3") {
-        currentStatus = "Processing";
-      } else {
-        currentStatus = "Calling";
-      }
-      liveNumber += digit;
-    });
-
-    _updateState();
+        liveNumber += digit;
+      });
+      _updateState();
+    } else {
+      setState(() {
+        liveNumber += digit;
+      });
+    }
   }
 
   @override
@@ -180,6 +329,7 @@ class _CallScreenState extends State<CallScreen> {
     _statusPlayer.dispose();
     _responsePlayer.dispose();
     _recorder.dispose();
+    _amplitudeSub?.cancel();
     super.dispose();
   }
 
@@ -199,23 +349,17 @@ class _CallScreenState extends State<CallScreen> {
               widget.number,
               style: const TextStyle(color: Colors.white, fontSize: 28),
             ),
-
             const SizedBox(height: 6),
-
             Text(
               liveNumber,
               style: const TextStyle(color: Colors.greenAccent, fontSize: 22),
             ),
-
             const SizedBox(height: 6),
-
             Text(
               "$currentStatus...",
               style: const TextStyle(color: Colors.grey),
             ),
-
             const Spacer(),
-
             GridView.builder(
               shrinkWrap: true,
               padding: const EdgeInsets.symmetric(horizontal: 30),
@@ -241,9 +385,7 @@ class _CallScreenState extends State<CallScreen> {
                 ),
               ),
             ),
-
             const SizedBox(height: 30),
-
             FloatingActionButton(
               backgroundColor: Colors.red,
               child: const Icon(Icons.call_end),

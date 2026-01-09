@@ -1,14 +1,20 @@
-import { pipeline } from "@xenova/transformers";
-
+// import { pipeline } from "@xenova/transformers";
+let pipeline; // will be loaded dynamically
 let embedder = null;
 
-export async function initEmbedder() {
+async function initEmbedder() {
+  if (!pipeline) {
+    // 👇 THIS IS THE KEY FIX
+    const transformers = await import("@xenova/transformers");
+    pipeline = transformers.pipeline;
+  }
+
   if (!embedder) {
     embedder = await pipeline("feature-extraction", "Xenova/all-MiniLM-L6-v2");
   }
 }
 
-export async function textToVector(text) {
+async function textToVector(text) {
   if (!embedder)
     throw new Error("Embedder not initialized. Call initEmbedder() first.");
   const output = await embedder(text, { pooling: "mean", normalize: true });
@@ -16,7 +22,7 @@ export async function textToVector(text) {
 }
 
 // Cosine similarity function as requested
-export function cosineSimilarity(a, b) {
+function cosineSimilarity(a, b) {
   let dot = 0,
     normA = 0,
     normB = 0;
@@ -28,7 +34,7 @@ export function cosineSimilarity(a, b) {
   return dot / (Math.sqrt(normA) * Math.sqrt(normB));
 }
 
-export async function splitAndVectorize(text) {
+async function splitAndVectorize(text) {
   if (text.length <= 500) {
     return [await textToVector(text)];
   }
@@ -42,3 +48,10 @@ export async function splitAndVectorize(text) {
   }
   return vectors;
 }
+
+module.exports = {
+  initEmbedder,
+  textToVector,
+  cosineSimilarity,
+  splitAndVectorize,
+};

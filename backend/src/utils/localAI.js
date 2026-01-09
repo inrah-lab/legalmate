@@ -1,15 +1,29 @@
-const { pipeline } = require("@xenova/transformers");
 const chalk = require("chalk");
-
+let pipeline; // dynamically imported
 let generator;
 
+/**
+ * Load local text-generation model
+ */
 async function loadModel() {
-  console.log("Loading model... This may take a minute the first time.");
+  console.log(
+    chalk.yellow("Loading model... This may take a minute the first time.")
+  );
+
+  if (!pipeline) {
+    // ✅ ESM → CJS bridge
+    const transformers = await import("@xenova/transformers");
+    pipeline = transformers.pipeline;
+  }
+
   generator = await pipeline("text-generation", "Xenova/pythia-410m");
-  // generator = await pipeline("text-generation", "Xenova/distil-gpt2"); // Error in running this model
-  // generator = await pipeline("text-generation","Xenova/TinyLlama-1.1B-Chat-v1.0");
-  // generator = await pipeline("text-generation", "Xenova/stablelm-2-zephyr-1_6b"); // more advanced model, CPU may struggle
-  console.log("Local AI Model loaded successfully!");
+
+  // Alternative models (keep commented)
+  // generator = await pipeline("text-generation", "Xenova/distil-gpt2");
+  // generator = await pipeline("text-generation", "Xenova/TinyLlama-1.1B-Chat-v1.0");
+  // generator = await pipeline("text-generation", "Xenova/stablelm-2-zephyr-1_6b");
+
+  console.log(chalk.green("Local AI Model loaded successfully!"));
 }
 async function localAI(content) {
   try {
