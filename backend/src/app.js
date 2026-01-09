@@ -8,6 +8,8 @@ const { initEmbedder } = require("./utils/vectorUtils");
 const cors = require("cors");
 const { loadModel } = require("./utils/localAI");
 const options = require("./models/options");
+const audioCallRoutes = require("./routes/audioCall");
+const os = require("os");
 
 const app = express();
 // app.use(express.json());
@@ -47,8 +49,23 @@ init().catch((err) => console.error("Initialization error:", err));
 app.use("/api/options", optionRoutes);
 app.use("/api/data", dataEntryRoutes);
 app.use("/api/query", userQueryRoutes);
+app.use("/api/call", audioCallRoutes);
 
 const PORT = process.env.PORT || 3000;
-app.listen(PORT, () => {
+function getLocalIP() {
+  const nets = os.networkInterfaces();
+
+  for (const name of Object.keys(nets)) {
+    for (const net of nets[name]) {
+      if (net.family === "IPv4" && !net.internal) {
+        return net.address;
+      }
+    }
+  }
+  return "127.0.0.1";
+}
+
+app.listen(PORT, "0.0.0.0", () => {
   console.log(`Server is running on port ${PORT}`);
+  console.log(`→ Network:  http://${getLocalIP()}:${PORT}`);
 });
