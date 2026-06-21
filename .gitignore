@@ -24,6 +24,9 @@ yarn-error.log*
 
 
 **/.env
+/backend/.env
 .next/
 **/.next/
 **/.DS_Store
+Podfile.lock
+**/Podfile.lock
