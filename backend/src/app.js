@@ -18,7 +18,7 @@ app.use(express.json({ limit: "10mb" }));
 app.use(
   cors({
     origin: "*",
-  })
+  }),
 );
 // const uri = "mongodb+srv://rahaman:rahaman29@cluster0.ahngmh4.mongodb.net";
 const uri = "mongodb://127.0.0.1:27017/legalmate";
@@ -65,7 +65,11 @@ function getLocalIP() {
   return "127.0.0.1";
 }
 
-app.listen(PORT, "0.0.0.0", () => {
+// app.listen(PORT, "0.0.0.0", () => {
+//   console.log(`Server is running on port ${PORT}`);
+//   console.log(`→ Network:  http://${getLocalIP()}:${PORT}`);
+// });
+app.listen(3000, "0.0.0.0", () => {
   console.log(`Server is running on port ${PORT}`);
   console.log(`→ Network:  http://${getLocalIP()}:${PORT}`);
 });

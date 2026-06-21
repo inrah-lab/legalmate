@@ -31,7 +31,7 @@ class _KeypadScreenState extends State<KeypadScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Dial Pad')),
+      appBar: AppBar(title: const Text('Call Pad')),
       body: Column(
         children: [
           const SizedBox(height: 20),
